@@ -619,7 +619,7 @@ function stageLabel(task, overrideState) {
 function headline(view, ctx) {
     // 数据源有问题时别显示"没有任务"，那会误导用户
     if (ctx && ctx.snapshot && ctx.snapshot.status && ctx.snapshot.status !== "ready") {
-        if (ctx.snapshot.status === "unconfigured") return "尚未授权数据源";
+        if (ctx.snapshot.status === "unconfigured") return "尚未接入数据源";
         if (ctx.snapshot.status === "invalid") return "数据格式无法识别";
         if (ctx.snapshot.status === "empty") return "等待第一份数据";
         return "数据源暂不可用";
@@ -648,9 +648,11 @@ function summaryLine(view) {
 
 function statusNote(snapshot, tasks, recovered) {
     if (snapshot.status === "unconfigured") {
+        // note 是详情页顶部那行说明。新用户最需要的是"先有文件"这一步，
+        // 不能一上来就让他去授权一个还不存在的东西。
         return recovered
-            ? "尚未授权数据文件，以下为最后一次读数。到「已安装 → 授权数据源」选择 progress.json。"
-            : "尚未授权数据文件。到「设置 → 插件 → 已安装 → 授权数据源」，选择本目录下的 bridge\\progress.json。";
+            ? "尚未授权数据文件，以下为最后一次读数。"
+            : "首次使用需先运行桥接器生成 progress.json（下载地址与步骤见插件安装页）。生成后到「设置 → 插件 → 已安装 → 授权数据源」选中该文件。";
     }
     if (recovered) {
         return "桥接器 " + clock(snapshot.updatedAt || Date.now()) + " 的数据，可能已停止运行。";
@@ -662,7 +664,7 @@ function statusNote(snapshot, tasks, recovered) {
         return "返回内容为空，等待桥接器写入第一份快照。";
     }
     if (snapshot.status === "offline") {
-        return "数据源暂不可用，检查桥接器是否在运行。";
+        return "数据源暂不可用，检查桥接器是否在运行（路径见桥接器目录下的 bridge.log）。";
     }
     if (snapshot.stale > STALE_MS) {
         return "快照更新于 " + clock(snapshot.updatedAt) + "，桥接器可能没有在运行。";
@@ -670,6 +672,8 @@ function statusNote(snapshot, tasks, recovered) {
     if (tasks.length === 0) {
         return "快照里没有任务。新开一个对话后这里会出现第一条。";
     }
+    // 一切正常时不写 note（详情页顶部那行留给异常），
+    // 但「授权的是哪个文件」这个信息对排查很有用，放到 offline 分支去说。
     return "";
 }
 
@@ -785,7 +789,8 @@ function buildCanvas(view, ctx) {
         }
         rowsHeight += 6;
     } else {
-        rowsHeight = 48;
+        // 首次安装的引导比普通空态高：三行步骤 + 一行版本要求
+        rowsHeight = ctx.snapshot.status === "unconfigured" ? 118 : 48;
     }
     const height = clamp(Math.round(headH + 4 + rowsHeight + bottomH), 40, 360);
     nodes.push({ rect: [0, 0, W, height], r: 12, fill: "$card" });
@@ -801,8 +806,14 @@ function buildCanvas(view, ctx) {
     }
     if (view.done > 0) counts.push(view.done + " 完成");
     const countRoom = Math.max(60, W - 14 - 14 - 150);
+    // 顶栏左侧：没有任务时的说法要跟下面的内容对上。
+    // 首次安装下面写的是"需要先运行桥接器"，顶栏就不能写"暂无任务"——
+    // 那会让人以为已经连上了、只是眼下没任务。
+    const emptyHead = ctx.snapshot.status === "unconfigured" ? "等待接入"
+        : ctx.snapshot.status === "ready" ? "暂无任务"
+            : "数据源未就绪";
     nodes.push({
-        text: fit(counts.length > 0 ? counts.join(" · ") : "暂无任务", countRoom, 10),
+        text: fit(counts.length > 0 ? counts.join(" · ") : emptyHead, countRoom, 10),
         at: [14, 15], size: 10, weight: 600, fill: "$text", max_width: countRoom
     });
     const pace = [];
@@ -1006,22 +1017,51 @@ function buildCanvas(view, ctx) {
         }
     }
 
-    if (rows.length === 0) {
+    if (rows.length === 0 && ctx.snapshot.status === "unconfigured") {
+        // 首次安装的引导。
+        // 这里不能只说"去授权 progress.json"——那个文件要跑过桥接器才存在，
+        // 新用户看到一句"授权"会去插件目录里找一个还不存在的东西。
+        // 所以把「先有文件」这一步写在最前面，并指明在哪看下载地址。
+        nodes.push({
+            text: "首次使用：需要先运行桥接器",
+            at: [W / 2, y + 16], size: 12, align: "center", weight: 600, fill: "$text", max_width: W - 28
+        });
+        nodes.push({
+            text: "桥接器负责读会话文件、生成 progress.json",
+            at: [W / 2, y + 34], size: 9, align: "center", fill: "$muted", max_width: W - 28
+        });
+        const steps = [
+            "① 按安装页的固定链接下载 server.js",
+            "② 在任意目录运行 node server.js",
+            "③ 授权 progress.json（路径见桥接器目录的 bridge.log）"
+        ];
+        for (let i = 0; i < steps.length; i += 1) {
+            nodes.push({
+                text: steps[i],
+                at: [24, y + 56 + i * 16], size: 9.5, fill: "$text", max_width: W - 48
+            });
+        }
+        nodes.push({
+            text: "需要 Node.js 22.15 或更高版本",
+            at: [24, y + 56 + 3 * 16], size: 8.5, fill: "$dim", max_width: W - 48
+        });
+        y += 112;
+    } else if (rows.length === 0) {
         // 快照过期时要说清是"桥接器停了"，不能让人以为只是没任务
         const staleSnap = ctx.snapshot.status === "ready" && ctx.snapshot.stale > STALE_MS;
-        const message = ctx.snapshot.status === "unconfigured" ? "尚未连接数据源"
-            : ctx.snapshot.status === "invalid" ? "快照格式无法识别"
-                : ctx.snapshot.status === "empty" ? "等待第一份快照"
-                    : ctx.snapshot.status === "offline" ? "数据源暂不可用"
-                        : staleSnap ? "桥接器已停止刷新"
-                            : "没有正在运行的任务";
+        const message = ctx.snapshot.status === "invalid" ? "快照格式无法识别"
+            : ctx.snapshot.status === "empty" ? "等待第一份快照"
+                : ctx.snapshot.status === "offline" ? "数据源暂不可用"
+                    : staleSnap ? "桥接器已停止刷新"
+                        : "没有正在运行的任务";
         nodes.push({ text: message, at: [W / 2, y + 14], size: 13, align: "center", weight: 600, fill: "$text" });
         const hint = ctx.snapshot.status === "ready"
             ? (staleSnap
                 ? "最后一份快照 " + (ctx.snapshot.updatedAt ? clock(ctx.snapshot.updatedAt) : "—") + "，启动桥接器后恢复"
                 : "新开一个对话后这里会出现第一条")
-            : ctx.snapshot.status === "offline" ? "检查桥接器是否在运行"
-                : "在插件详情里授权 progress.json";
+            : ctx.snapshot.status === "offline" ? "到桥接器目录重新运行 node server.js"
+                : ctx.snapshot.status === "invalid" ? "文件内容不是进度快照，可能被其它程序改写了"
+                    : "进度文件还没有内容，等桥接器写入";
         nodes.push({
             text: hint,
             at: [W / 2, y + 32], size: 9.5, align: "center", fill: "$dim", max_width: W - 28

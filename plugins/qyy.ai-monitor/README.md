@@ -17,15 +17,44 @@ server.js                           桥接器：读取 DSH 会话文件，生成
 
 岛仔的 JS 插件一次只能授权**一个**数据源，不能扫描目录，所以采集放在桥接器里。桥接器只读本机会话文件，不联网，除 `progress.json` 与日志外不写任何内容。
 
+## 安装（三步）
+
+插件本身只是显示层，任务数据要靠一个本机的桥接器采集。**照着下面三步走，缺一步都只会看到「等待接入」**。
+
+**① 下载桥接器**
+
+用下面的固定版本链接下载 `server.js`，放到任意一个固定目录（比如 `D:\daozai-bridge\`）：
+
+https://gist.github.com/QIYU-PLUS/3ab381db78fde08515bb09d6f669bbad/f14c0861a7bf5c8479fa95e6b7c7f9d5ab68df55
+
+**② 运行它**
+
+需要 **Node.js 22.15 或更高版本**（会话文件是 zstd 压缩的，更低的 Node 没有 `zlib.zstdDecompressSync`）。
+
+```powershell
+cd D:\daozai-bridge
+node server.js
+```
+
+跑起来后，同目录会出现 `progress.json`。启动时终端（以及同目录的 `bridge.log`）会打印它的完整路径：
+
+```
+快照文件：D:\daozai-bridge\progress.json  ← 在岛仔里授权这个文件
+```
+
+按这行给出的路径去授权，不用自己找。
+
+**③ 回到岛仔授权**
+
+「设置 → 插件 → 已安装 → DeepSeek Harness 任务监控 → 授权数据源」，选中刚才生成的 `progress.json`。
+
+授权完成后 60 秒内状态页就会显示出任务。
+
+> 想让它开机常驻，见下面「需要开机自启时」；不配置也行，每次手动跑 `node server.js` 功能完全一样。
+
 ## 桥接器
 
-需要 **Node.js 22.15 或更高版本**。会话文件是 zstd 压缩的，更低的 Node 没有 `zlib.zstdDecompressSync`，桥接器会直接报错退出并提示升级，不会静默跳过记录。
-
-源码单独维护，固定版本：
-
-https://gist.github.com/QIYU-PLUS/3ab381db78fde08515bb09d6f669bbad/ef9e41655aee4c8e1a609d7900419cdf86bfb923
-
-下载 `server.js` 到任意目录，然后：
+源码单独维护，不在插件包内（集市不收 `bridge/*.js`）。固定版本见上面的安装步骤①。
 
 ```powershell
 node server.js            # 启动，每 2 秒刷新一次 progress.json
@@ -139,6 +168,20 @@ powershell -NoProfile -WindowStyle Hidden -Command "Start-Process -FilePath 'C:\
 **「在跑」怎么判定**：一轮里 `step/end` 之后还会继续下一步，所以不能拿「当前有步骤在执行」当在跑依据——那会在两步之间提前显示闲置。判据是「这一轮还开着（收到 `turn/start` 且尚无 `turn/end`）并且最近 15 分钟内有事件」；超过 15 分钟没动静才算卡住/闲置，收到 `turn/end` 才算完成。
 
 会话的真实完成度只有模型自己知道，外部读到的 `report_progress` 通常是粗糙估计，屏幕上会挂在 90+ 却还在跑。所以不画百分比，改成状态图标：**在跑转圈、等确认静止变琥珀、完成打勾、出错打叉**。
+
+## 装好了但看不到数据
+
+按出现的位置分三种情况：
+
+| 看到什么 | 说明 | 怎么办 |
+| --- | --- | --- |
+| 「等待接入」+ 三步引导 | 还没授权数据源 | 做完上面①–③ |
+| 「数据源未就绪」 | 授权了但读不到文件 | 确认路径对、文件不是空的 |
+| 「数据源暂不可用」 | `progress.json` 在，但桥接器停了 | 重新 `node server.js` |
+| 「等待第一份快照」 | 桥接器刚起来，还没写进内容 | 等 2 秒或看 `bridge.log` |
+| 「桥接器已停止刷新」 | 快照超过 3 分钟没更新 | 桥接器可能已退出，重启它 |
+
+桥接器自己的日志在同目录的 `bridge.log`，启动失败会写明原因。
 
 ## 已知限制
 
